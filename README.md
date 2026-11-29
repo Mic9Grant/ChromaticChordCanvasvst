@@ -29,6 +29,8 @@ The Tunsicelody artwork is the plugin's skin: every control and readout sits on 
 | **CHORD HISTORY** | Your last 12 chords. Click one to load its key, quality and alterations. |
 | **Piano** (C3 to C6) | Shows the chord in your colours; click to play. |
 
+**Window size:** drag the bottom-right corner, or choose 50% to 200% under SETTINGS → WINDOW SIZE. The proportions stay fixed and the size is saved with your project. FL Studio's own wrapper Scaling menu (gear → Scaling) may also work, mainly on Windows.
+
 Hover over any control for a tooltip. Everything can be automated in FL Studio and is saved with your project.
 
 ## Build

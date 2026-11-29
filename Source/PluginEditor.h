@@ -71,11 +71,17 @@ public:
     /** Updates the display immediately (used by the snapshot test). */
     void refreshNow() { timerCallback(); }
 
+    /** Window size: 1.0 = 1120 x 626. Drag the corner or pick a size in SETTINGS (50% to 200%). */
+    void setScale (float scale);
+    float currentScale() const;
+
     static constexpr int W = 1120, H = 626;          // the artwork is 1678 x 937
     static juce::Rectangle<int> art (float x, float y, float w, float h);   // artwork pixels -> window
 
 private:
     void timerCallback() override;
+    void paintCanvas (juce::Graphics&);
+    void layoutCanvas();
     void rebuildModel();
     void updateHistory();
     void showSettings();
@@ -88,12 +94,19 @@ private:
     ChromaticChordCanvasProcessor& proc;
     cccui::LookAndFeel lnf;
     juce::Image background;
+
+    struct Canvas : public juce::Component
+    {
+        std::function<void (juce::Graphics&)> painter;
+        void paint (juce::Graphics& g) override { if (painter) painter (g); }
+    } canvas;
     cccui::Model model;
     juce::String previewKey, currentKey;
     ccc::ChordInfo lastThruChord;
     double lastTick = 0.0, envelope = 0.4, historyEditUntil = 0.0;
     uint32_t lastPressCount = 0;
     bool auditioning = false;
+    bool sizeReady = false;
     int auditionNote = -1;
 
     juce::ComboBox qualityBox;

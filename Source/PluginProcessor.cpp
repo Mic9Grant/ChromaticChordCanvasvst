@@ -217,6 +217,7 @@ void ChromaticChordCanvasProcessor::getStateInformation (juce::MemoryBlock& dest
 {
     auto state = apvts.copyState();
     state.setProperty ("lastKey", lastKeyAtomic.load(), nullptr);
+    state.setProperty ("uiScale", uiScale.load(), nullptr);
     if (auto xml = state.createXml()) copyXmlToBinary (*xml, destData);
 }
 
@@ -227,6 +228,10 @@ void ChromaticChordCanvasProcessor::setStateInformation (const void* data, int s
         {
             auto tree = juce::ValueTree::fromXml (*xml);
             lastKeyAtomic.store ((int) tree.getProperty ("lastKey", -1));
+            uiScale.store (juce::jlimit (0.5f, 2.0f, (float) tree.getProperty ("uiScale", 1.0f)));
+            if (auto* ed = dynamic_cast<ChromaticChordCanvasEditor*> (getActiveEditor()))
+                juce::MessageManager::callAsync ([safe = juce::Component::SafePointer<ChromaticChordCanvasEditor> (ed), sc = uiScale.load()]
+                                                 { if (safe != nullptr) safe->setScale (sc); });
             apvts.replaceState (tree);
         }
 }

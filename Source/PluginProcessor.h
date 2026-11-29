@@ -42,7 +42,8 @@ public:
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
 
     juce::AudioProcessorValueTreeState apvts;
-    juce::MidiKeyboardState keyboardState;   // the clickable piano in the window feeds this
+    juce::MidiKeyboardState keyboardState;
+    std::atomic<float> uiScale { 1.0f };      // window size, saved with the project   // the clickable piano in the window feeds this
 
     // Shared with the window (read on the message thread).
     bool isNoteSounding (int note) const;

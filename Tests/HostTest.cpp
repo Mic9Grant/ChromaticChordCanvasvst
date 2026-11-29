@@ -281,6 +281,31 @@ static void runChecks()
     }
 }
 
+// 12. Window scaling: sizes keep the artwork's proportions, are limited to 50-200%, and are saved.
+static void scalingChecks()
+{
+    Host h;
+    std::unique_ptr<AudioProcessorEditor> ed (h.proc.createEditor());
+    auto* editor = dynamic_cast<ChromaticChordCanvasEditor*> (ed.get());
+    CHECK (ed->getWidth() == 1120 && ed->getHeight() == 626);
+    editor->setScale (0.5f);
+    CHECK (ed->getWidth() == 560 && ed->getHeight() == 313);
+    editor->setScale (1.5f);
+    CHECK (ed->getWidth() == 1680 && ed->getHeight() == 939);
+    editor->setScale (5.0f);
+    CHECK (ed->getWidth() == 2240);
+    editor->setScale (0.75f);
+    MemoryBlock mb;
+    h.proc.getStateInformation (mb);
+    ed.reset();
+    Host b;
+    b.proc.setStateInformation (mb.getData(), (int) mb.getSize());
+    std::unique_ptr<AudioProcessorEditor> ed2 (b.proc.createEditor());
+    CHECK (ed2->getWidth() == 840 && ed2->getHeight() == 470);
+    auto img = ed2->createComponentSnapshot (ed2->getLocalBounds(), true, 1.0f);
+    CHECK (img.getWidth() == 840);
+}
+
 static void snapshot (const File& out)
 {
     Host h;
@@ -311,6 +336,7 @@ int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI gui;
     runChecks();
+    scalingChecks();
     for (int i = 1; i + 1 < argc; ++i)
         if (String (argv[i]) == "--snapshot")
             snapshot (File::getCurrentWorkingDirectory().getChildFile (argv[i + 1]));

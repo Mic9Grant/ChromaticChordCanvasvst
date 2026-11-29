@@ -704,8 +704,16 @@ private:
 class SettingsPanel : public Component
 {
 public:
-    explicit SettingsPanel (ChromaticChordCanvasProcessor& p) : proc (p)
+    SettingsPanel (ChromaticChordCanvasProcessor& p, float currentScale, std::function<void (float)> onSize)
+        : proc (p), sizeChanged (std::move (onSize))
     {
+        size.getProperties().set ("boxed", true);
+        for (int i = 0; i < 7; ++i) size.addItem (String (sizes[i]) + "%", i + 1);
+        int best = 0;
+        for (int i = 0; i < 7; ++i) if (std::abs (sizes[i] - currentScale * 100.0f) < std::abs (sizes[best] - currentScale * 100.0f)) best = i;
+        size.setSelectedItemIndex (best, dontSendNotification);
+        size.onChange = [this] { if (sizeChanged) sizeChanged ((float) sizes[jmax (0, size.getSelectedItemIndex())] / 100.0f); };
+        addAndMakeVisible (size);
         using APVTS = AudioProcessorValueTreeState;
         const auto combo = [this] (ComboBox& b, const StringArray& items, const String& id)
         {
@@ -752,7 +760,7 @@ public:
         knob (attack, "attack", cccui::purple);
         knob (release, "release", cccui::blue);
         knob (a4, "a4", cccui::gold);
-        setSize (420, 300);
+        setSize (420, 348);
     }
 
     void paint (Graphics& g) override
@@ -768,6 +776,7 @@ public:
         g.drawText ("SETTINGS", 14, 6, 200, 22, Justification::centredLeft);
         label (mode, "MODE"); label (wave, "WAVEFORM"); label (voicing, "VOICING");
         label (blend, "BLEND"); label (shape, "TILE SHAPE"); label (spelling, "SPELLING");
+        label (size, "WINDOW SIZE (or drag the corner)");
         for (auto* s : { &attack, &release, &a4 })
         {
             g.setColour (cccui::gold);
@@ -782,13 +791,16 @@ public:
         mode.setBounds (14, 48, cw, 26);     wave.setBounds (216, 48, cw, 26);
         voicing.setBounds (14, 96, cw, 26);  blend.setBounds (216, 96, cw, 26);
         shape.setBounds (14, 144, cw, 26);   spelling.setBounds (216, 144, cw, 26);
-        attack.setBounds (14, 196, 90, 90);  release.setBounds (110, 196, 90, 90);  a4.setBounds (206, 196, 90, 90);
-        synth.setBounds (306, 186, 100, 28); fifths.setBounds (306, 220, 100, 28); random.setBounds (306, 254, 100, 28);
+        size.setBounds (14, 192, cw, 26);
+        attack.setBounds (14, 244, 90, 90);  release.setBounds (110, 244, 90, 90);  a4.setBounds (206, 244, 90, 90);
+        synth.setBounds (306, 234, 100, 28); fifths.setBounds (306, 268, 100, 28); random.setBounds (306, 302, 100, 28);
     }
 
 private:
+    static constexpr int sizes[7] = { 50, 75, 100, 125, 150, 175, 200 };
     ChromaticChordCanvasProcessor& proc;
-    ComboBox mode, wave, voicing, blend, shape, spelling;
+    std::function<void (float)> sizeChanged;
+    ComboBox mode, wave, voicing, blend, shape, spelling, size;
     TextButton synth { "Built-in sound" }, fifths { "Fifths clock" }, random { "Random chord" };
     Slider attack, release, a4;
     OwnedArray<AudioProcessorValueTreeState::ComboBoxAttachment> combos;
@@ -813,7 +825,7 @@ ChromaticChordCanvasEditor::ChromaticChordCanvasEditor (ChromaticChordCanvasProc
             qualityBox.addItem (String::fromUTF8 (ccc::QUALITIES[i].label), i + 1);
         }
     }
-    addAndMakeVisible (qualityBox);
+    canvas.addAndMakeVisible (qualityBox);
     qualityAttachment = std::make_unique<APVTS::ComboBoxAttachment> (proc.apvts, ChromaticChordCanvasProcessor::qualityId, qualityBox);
 
     setupKnob (keyKnob, "key", col (ccc::PC_COLORS[0]), 0.56);
@@ -868,7 +880,7 @@ ChromaticChordCanvasEditor::ChromaticChordCanvasEditor (ChromaticChordCanvasProc
     settingsButton.getProperties().set ("fontSize", 13.0f);
     settingsButton.setTooltip ("Mode, waveform, envelope, tuning and display options");
     settingsButton.onClick = [this] { showSettings(); };
-    for (auto* b : { &keyButton, &spellButton, &alterButton, &fullButton, &settingsButton }) addAndMakeVisible (b);
+    for (auto* b : { &keyButton, &spellButton, &alterButton, &fullButton, &settingsButton }) canvas.addAndMakeVisible (b);
 
     displayView  = std::make_unique<DisplayView> (model);
     currentView  = std::make_unique<CurrentView> (model);
@@ -890,10 +902,23 @@ ChromaticChordCanvasEditor::ChromaticChordCanvasEditor (ChromaticChordCanvasProc
     pianoView    = std::make_unique<PianoView> (model, proc.keyboardState);
     for (auto* c : { displayView.get(), currentView.get(), meterView.get(), rainbowView.get(), clockView.get(),
                      scopeView.get(), spectrumView.get(), historyView.get(), pianoView.get() })
-        addAndMakeVisible (c);
+        canvas.addAndMakeVisible (c);
+
+    // Everything is laid out once on a fixed 1120 x 626 canvas, which is then scaled as a whole,
+    // so text, knobs and artwork stay sharp and in proportion at any size.
+    canvas.painter = [this] (Graphics& g) { paintCanvas (g); };
+    canvas.setSize (W, H);
+    addAndMakeVisible (canvas);
+    layoutCanvas();
+
+    const float startScale = jlimit (0.5f, 2.0f, proc.uiScale.load());   // read before the limits below resize the window
+    setResizable (true, true);
+    setResizeLimits (W / 2, H / 2, W * 2, H * 2);
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) W / (double) H);
 
     lastPressCount = proc.keyPressCount();
-    setSize (W, H);
+    setSize (roundToInt ((float) W * startScale), roundToInt ((float) H * startScale));
+    sizeReady = true;
     rebuildModel();
     startTimerHz (30);
 }
@@ -915,7 +940,7 @@ void ChromaticChordCanvasEditor::setupKnob (Slider& s, const String& paramId, Co
     s.setRotaryParameters (MathConstants<float>::pi * 1.2f, MathConstants<float>::pi * 2.8f, true);
     s.setColour (Slider::rotarySliderFillColourId, accent);
     s.getProperties().set ("cap", capFraction);
-    addAndMakeVisible (s);
+    canvas.addAndMakeVisible (s);
     sliderAttachments.add (new APVTS::SliderAttachment (proc.apvts, paramId, s));
 }
 
@@ -924,7 +949,7 @@ void ChromaticChordCanvasEditor::setupFader (Slider& s, const String& paramId)
     s.setSliderStyle (Slider::LinearVertical);
     s.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
     s.setPopupDisplayEnabled (true, true, this);
-    addAndMakeVisible (s);
+    canvas.addAndMakeVisible (s);
     sliderAttachments.add (new APVTS::SliderAttachment (proc.apvts, paramId, s));
 }
 
@@ -945,7 +970,10 @@ String ChromaticChordCanvasEditor::keyName() const
 
 void ChromaticChordCanvasEditor::showSettings()
 {
-    CallOutBox::launchAsynchronously (std::make_unique<SettingsPanel> (proc), settingsButton.getBounds(), this);
+    SafePointer<ChromaticChordCanvasEditor> safe (this);
+    CallOutBox::launchAsynchronously (std::make_unique<SettingsPanel> (proc, currentScale(), [safe] (float sc)
+                                      { if (safe != nullptr) safe->setScale (sc); }),
+                                      getLocalArea (&settingsButton, settingsButton.getLocalBounds()), this);
 }
 
 void ChromaticChordCanvasEditor::showAlterations()
@@ -975,6 +1003,26 @@ void ChromaticChordCanvasEditor::showAlterations()
 void ChromaticChordCanvasEditor::paint (Graphics& g)
 {
     g.fillAll (Colours::black);
+}
+
+float ChromaticChordCanvasEditor::currentScale() const { return (float) getWidth() / (float) W; }
+
+void ChromaticChordCanvasEditor::setScale (float newScale)
+{
+    newScale = jlimit (0.5f, 2.0f, newScale);
+    setSize (roundToInt ((float) W * newScale), roundToInt ((float) H * newScale));
+}
+
+void ChromaticChordCanvasEditor::resized()
+{
+    const float sc = currentScale();
+    canvas.setTransform (AffineTransform::scale (sc));
+    if (sizeReady) proc.uiScale.store (sc);
+}
+
+void ChromaticChordCanvasEditor::paintCanvas (Graphics& g)
+{
+    g.fillAll (Colours::black);
     g.drawImage (background, getLocalBounds().toFloat(), RectanglePlacement::fillDestination);
 
     const auto label = [&] (const String& t, Rectangle<int> r) { cccui::shadowText (g, t, r.toFloat(), bold (15.0f), cccui::gold, Justification::centred); };
@@ -983,7 +1031,7 @@ void ChromaticChordCanvasEditor::paint (Graphics& g)
     cccui::shadowText (g, notice, art (78, 897, 720, 28).toFloat(), bold (12.0f), cccui::cream, Justification::centredLeft);
 }
 
-void ChromaticChordCanvasEditor::resized()
+void ChromaticChordCanvasEditor::layoutCanvas()
 {
     qualityBox.setBounds (art (45, 270, 365, 45));
     settingsButton.setBounds (art (262, 230, 148, 32));
