@@ -50,6 +50,8 @@ struct Model
     bool fifths = false, chordMode = true, live = false;
     double a4 = 440.0;
     float level = 0.4f, meter = 0.0f;
+    bool animate = true, held = false;
+    float nod = 0.0f, brush = 0.0f;          // character animation, 0 = at rest
     double tSignal = 0.0, clock = 0.0;
     std::array<bool, 128> sounding {};
 };
@@ -70,6 +72,10 @@ public:
 
     /** Updates the display immediately (used by the snapshot test). */
     void refreshNow() { timerCallback(); }
+    /** Advances the display by a fixed time step (used by tests, so animation is repeatable). */
+    void advanceForTest (double seconds) { tick (seconds); }
+    float nodAmount() const   { return model.nod; }
+    float brushAmount() const { return model.brush; }
 
     /** Window size: 1.0 = 1120 x 626. Drag the corner or pick a size in SETTINGS (50% to 200%). */
     void setScale (float scale);
@@ -80,6 +86,8 @@ public:
 
 private:
     void timerCallback() override;
+    void tick (double dt);
+    void updateAnimation (double dt);
     void paintCanvas (juce::Graphics&);
     void layoutCanvas();
     void rebuildModel();
@@ -93,7 +101,7 @@ private:
 
     ChromaticChordCanvasProcessor& proc;
     cccui::LookAndFeel lnf;
-    juce::Image background;
+    juce::Image background, backgroundBase, headImage, brushImage;   // base = artwork with the head and brush hand filled in behind
 
     struct Canvas : public juce::Component
     {
@@ -104,7 +112,9 @@ private:
     juce::String previewKey, currentKey;
     ccc::ChordInfo lastThruChord;
     double lastTick = 0.0, envelope = 0.4, historyEditUntil = 0.0;
-    uint32_t lastPressCount = 0;
+    uint32_t lastPressCount = 0, lastNodCount = 0;
+    double nodTime = 10.0, brushRaw = 0.0, brushKick = 0.0;
+    bool wasAnimating = true;
     bool auditioning = false;
     bool sizeReady = false;
     int auditionNote = -1;
@@ -118,7 +128,7 @@ private:
     juce::TextButton keyButton, spellButton, alterButton, fullButton { "FULL" }, settingsButton;
     std::unique_ptr<APVTS::ButtonAttachment> fullAttachment;
 
-    std::unique_ptr<juce::Component> displayView, currentView, clockView, scopeView, spectrumView,
+    std::unique_ptr<juce::Component> characterView, displayView, currentView, clockView, scopeView, spectrumView,
                                      historyView, pianoView, meterView, rainbowView;
 
     void setupKnob (juce::Slider&, const juce::String& paramId, juce::Colour accent, double capFraction);

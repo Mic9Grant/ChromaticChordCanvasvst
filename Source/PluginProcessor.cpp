@@ -62,6 +62,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ChromaticChordCanvasProcesso
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "shape", 1 }, "Tile shape",
                                                        StringArray { "Square", "Circle", "Diamond", "Hexagon" }, 0));
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "fifths", 1 }, "Clock in fifths", false));
+    layout.add (std::make_unique<AudioParameterBool> (ParameterID { "animate", 1 }, "Animate character", true));
     return layout;
 }
 
@@ -143,6 +144,15 @@ void ChromaticChordCanvasProcessor::processBlock (juce::AudioBuffer<float>& buff
     const int numSamples = buffer.getNumSamples();
     buffer.clear();
     if (numSamples <= 0) return;
+
+    // Host transport, so the character can nod in time.
+    if (auto* ph = getPlayHead())
+        if (auto pos = ph->getPosition())
+        {
+            hostPlaying.store (pos->getIsPlaying());
+            if (auto ppq = pos->getPpqPosition()) hostPpq.store (*ppq);
+            if (auto bpm = pos->getBpm()) hostBpm.store (*bpm);
+        }
 
     // Clicks on the window's piano arrive here as MIDI.
     keyboardState.processNextMidiBuffer (midi, 0, numSamples, true);

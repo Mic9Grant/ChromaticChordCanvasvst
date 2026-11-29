@@ -330,6 +330,90 @@ static void scalingChecks()
     }
 }
 
+// 13. Character animation: nods per chord and on the beat, lifts the brush while keys are held, settles at rest.
+static double regionDiff (const Image& a, const Image& b, Rectangle<int> r)
+{
+    double d = 0.0;
+    int n = 0;
+    for (int y = r.getY(); y < r.getBottom(); y += 2)
+        for (int x = r.getX(); x < r.getRight(); x += 2)
+        {
+            const auto pa = a.getPixelAt (x, y), pb = b.getPixelAt (x, y);
+            d += std::abs ((int) pa.getRed() - (int) pb.getRed()) + std::abs ((int) pa.getGreen() - (int) pb.getGreen())
+               + std::abs ((int) pa.getBlue() - (int) pb.getBlue());
+            ++n;
+        }
+    return d / (3.0 * jmax (1, n));
+}
+
+static void animationChecks()
+{
+    Host h;
+    h.head.playing = false;
+    std::unique_ptr<AudioProcessorEditor> ed (h.proc.createEditor());
+    auto* editor = dynamic_cast<ChromaticChordCanvasEditor*> (ed.get());
+    const auto shot = [&] { return ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f); };
+    const auto artR = [] (int x, int y, int w, int ww, int hh) { juce::ignoreUnused (ww); return ChromaticChordCanvasEditor::art ((float) x, (float) y, (float) w, (float) hh); };
+    const auto brushTip = artR (840, 560, 100, 0, 80), head = artR (640, 20, 260, 0, 200), logo = artR (40, 30, 440, 0, 150);
+
+    for (int i = 0; i < 30; ++i) editor->advanceForTest (1.0 / 30.0);
+    CHECK (editor->nodAmount() < 1.0e-4f && editor->brushAmount() < 1.0e-4f);
+    const auto rest = shot();
+
+    h.run (h.pos + 1024, { { h.pos, true, 60 } });             // hold a chord
+    for (int i = 0; i < 6; ++i) editor->advanceForTest (1.0 / 30.0);
+    CHECK (editor->nodAmount() > 0.5f);                          // nodding
+    CHECK (editor->brushAmount() > 0.8f);                        // brush up
+    const auto raised = shot();
+    const double tipMoved = regionDiff (rest, raised, brushTip), headMoved = regionDiff (rest, raised, head), logoSame = regionDiff (rest, raised, logo);
+    std::printf ("animation: brush tip region %.1f, head region %.1f, logo region %.2f\n", tipMoved, headMoved, logoSame);
+    CHECK (tipMoved > 8.0);
+    CHECK (headMoved > 3.0);
+    CHECK (logoSame < 0.5);
+
+    for (int i = 0; i < 30; ++i) editor->advanceForTest (1.0 / 30.0);
+    CHECK (editor->nodAmount() < 1.0e-4f);                       // one nod per chord
+    CHECK (editor->brushAmount() > 0.8f);                        // still held: brush stays up
+
+    h.run (h.pos + 1024, { { h.pos, false, 60 } });            // let go
+    for (int i = 0; i < 30; ++i) editor->advanceForTest (1.0 / 30.0);
+    CHECK (editor->brushAmount() < 1.0e-4f);
+    const auto back = shot();
+    CHECK (regionDiff (rest, back, brushTip) < 1.0);
+    CHECK (regionDiff (rest, back, head) < 1.0);
+
+    // At rest, the cut-out layers over the filled-in background look like the untouched artwork.
+    h.set ("animate", 0.0f);
+    editor->advanceForTest (1.0 / 30.0);
+    const auto off = shot();
+    // (The small remaining difference is JPEG noise: the layers are lossless, the background is a JPEG.)
+    const double headSeam = regionDiff (rest, off, head), handSeam = regionDiff (rest, off, artR (500, 380, 420, 0, 250));
+    std::printf ("animation: at rest vs animation off: head %.2f, brush hand %.2f\n", headSeam, handSeam);
+    CHECK (headSeam < 3.5);   // JPEG error alone is about 2.8 (head) and 3.2 (hand) here
+    CHECK (handSeam < 3.5);
+
+    // Animation off: pressing keys moves nothing.
+    h.run (h.pos + 1024, { { h.pos, true, 62 } });
+    for (int i = 0; i < 6; ++i) editor->advanceForTest (1.0 / 30.0);
+    CHECK (! (editor->nodAmount() > 0.0f) && ! (editor->brushAmount() > 0.0f));
+    h.run (h.pos + 1024, { { h.pos, false, 62 } });
+
+    // Transport running: he nods on every beat.
+    h.set ("animate", 1.0f);
+    h.head.playing = true;
+    h.head.ppq = 0.0;
+    float peak = 0.0f;
+    for (int beat = 0; beat < 2; ++beat)
+        for (int i = 0; i < 20; ++i)
+        {
+            h.proc.hostPpq.store (beat + i / 20.0);
+            h.proc.hostPlaying.store (true);
+            editor->advanceForTest (1.0 / 30.0);
+            peak = jmax (peak, editor->nodAmount());
+        }
+    CHECK (peak > 0.95f);
+}
+
 static void snapshot (const File& out)
 {
     Host h;
@@ -365,13 +449,42 @@ static void snapshot (const File& out)
     PNGImageFormat().writeImageToStream (small, os2);
 }
 
+/** Renders a short sequence (press, hold, release) as numbered PNG frames, for a preview animation. */
+static void frames (const File& dir)
+{
+    dir.createDirectory();
+    Host h;
+    h.head.playing = false;
+    h.set ("quality", (float) qualityIndex ("maj9"));
+    std::unique_ptr<AudioProcessorEditor> ed (h.proc.createEditor());
+    auto* editor = dynamic_cast<ChromaticChordCanvasEditor*> (ed.get());
+    editor->setScale (0.75f);
+    for (int i = 0; i < 10; ++i) editor->advanceForTest (1.0 / 20.0);
+    int n = 0;
+    const auto save = [&]
+    {
+        auto img = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+        FileOutputStream os (dir.getChildFile (String (n++).paddedLeft ('0', 3) + ".png"));
+        PNGImageFormat().writeImageToStream (img, os);
+    };
+    for (int i = 0; i < 4; ++i) { editor->advanceForTest (1.0 / 20.0); save(); }
+    h.run (h.pos + 512, { { h.pos, true, 63 } });                 // play Ebmaj9
+    for (int i = 0; i < 24; ++i) { editor->advanceForTest (1.0 / 20.0); save(); }
+    h.run (h.pos + 512, { { h.pos, false, 63 } });                // let go
+    for (int i = 0; i < 12; ++i) { editor->advanceForTest (1.0 / 20.0); save(); }
+    std::printf ("%d frames -> %s\n", n, dir.getFullPathName().toRawUTF8());
+}
+
 int main (int argc, char** argv)
 {
     ScopedJuceInitialiser_GUI gui;
     runChecks();
     scalingChecks();
+    animationChecks();
     for (int i = 1; i + 1 < argc; ++i)
-        if (String (argv[i]) == "--snapshot")
+        if (String (argv[i]) == "--frames")
+            frames (File::getCurrentWorkingDirectory().getChildFile (argv[i + 1]));
+        else if (String (argv[i]) == "--snapshot")
             snapshot (File::getCurrentWorkingDirectory().getChildFile (argv[i + 1]));
     std::printf ("%d checks, %d failures\n", checks, failures);
     return failures == 0 ? 0 : 1;

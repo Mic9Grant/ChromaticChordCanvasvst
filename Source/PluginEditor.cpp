@@ -4,6 +4,7 @@
 // counterparts, with no backing panels, so the artwork shows through everywhere.
 #include "PluginEditor.h"
 #include "BinaryData.h"
+#include "CharacterLayout.h"
 
 using namespace juce;
 
@@ -700,6 +701,49 @@ private:
 };
 
 //------------------------------------------------------------------------------
+/** The painted character: his head nods and his brush hand lifts. The layers were cut from the artwork,
+    and the canvas draws a copy of the artwork with the area behind them filled in. */
+class CharacterView : public Component
+{
+public:
+    // Where each layer sits in the artwork (artwork pixels), and the pivots it moves around.
+    static constexpr float headX = cccart::headX, headY = cccart::headY, brushX = cccart::brushX, brushY = cccart::brushY;
+    static constexpr float neckX = 780.0f, neckY = 342.0f, wristX = 650.0f, wristY = 600.0f;
+    static constexpr float assetScale = 2240.0f / 1678.0f;   // layer images are stored at 2x the window
+
+    CharacterView (const Model& mm, const Image& headImg, const Image& brushImg) : m (mm), head (headImg), brush (brushImg)
+    {
+        setInterceptsMouseClicks (false, false);
+    }
+
+    void paint (Graphics& g) override
+    {
+        if (! m.animate) return;   // the canvas shows the untouched artwork instead
+        const float s = sc();
+        g.setImageResamplingQuality (Graphics::highResamplingQuality);
+        const auto place = [&] (const Image& img, float ax, float ay, AffineTransform anim)
+        {
+            const float k = s / assetScale;
+            g.drawImageTransformed (img, AffineTransform::scale (k).translated (ax * s, ay * s)
+                                             .followedBy (anim).translated ((float) -getX(), (float) -getY()));
+        };
+        // Brush: rotate the hand and brush around the wrist, lifting the tip (up to about 10 degrees).
+        place (brush, brushX, brushY, AffineTransform::rotation (-0.17f * m.brush, wristX * s, wristY * s));
+        // Head: a nod, the face dipping toward the chin (pivot at the neck, so the beard and ruff stay put).
+        const float px = neckX * s, py = neckY * s;
+        place (head, headX, headY, AffineTransform::translation (-px, -py)
+                                       .scaled (1.0f, 1.0f - 0.045f * m.nod)
+                                       .rotated (0.012f * m.nod)
+                                       .translated (px, py));
+    }
+
+private:
+    const Model& m;
+    const Image& head;
+    const Image& brush;
+};
+
+//------------------------------------------------------------------------------
 /** SETTINGS pop-up: the sound and mode controls that have no painted spot. */
 class SettingsPanel : public Component
 {
@@ -728,7 +772,7 @@ public:
         combo (blend, { "Average", "Additive (clamped)", "Subtractive (multiply)" }, "blend");
         combo (shape, { "Square", "Circle", "Diamond", "Hexagon" }, "shape");
         combo (spelling, { "Auto", "Sharps", "Flats" }, "spelling");
-        for (auto* b : { &synth, &fifths })
+        for (auto* b : { &synth, &fifths, &animate })
         {
             b->setClickingTogglesState (true);
             b->getProperties().set ("outline", true);
@@ -736,6 +780,8 @@ public:
         }
         buttons.add (new APVTS::ButtonAttachment (proc.apvts, "synth", synth));
         buttons.add (new APVTS::ButtonAttachment (proc.apvts, "fifths", fifths));
+        buttons.add (new APVTS::ButtonAttachment (proc.apvts, "animate", animate));
+        animate.setTooltip ("Animate the character: he nods on the beat and lifts his brush when you play");
         random.getProperties().set ("outline", true);
         random.onClick = [this]
         {
@@ -793,7 +839,8 @@ public:
         shape.setBounds (14, 144, cw, 26);   spelling.setBounds (216, 144, cw, 26);
         size.setBounds (14, 192, cw, 26);
         attack.setBounds (14, 244, 90, 90);  release.setBounds (110, 244, 90, 90);  a4.setBounds (206, 244, 90, 90);
-        synth.setBounds (306, 234, 100, 28); fifths.setBounds (306, 268, 100, 28); random.setBounds (306, 302, 100, 28);
+        synth.setBounds (306, 210, 100, 28); fifths.setBounds (306, 242, 100, 28);
+        animate.setBounds (306, 274, 100, 28); random.setBounds (306, 306, 100, 28);
     }
 
 private:
@@ -801,7 +848,7 @@ private:
     ChromaticChordCanvasProcessor& proc;
     std::function<void (float)> sizeChanged;
     ComboBox mode, wave, voicing, blend, shape, spelling, size;
-    TextButton synth { "Built-in sound" }, fifths { "Fifths clock" }, random { "Random chord" };
+    TextButton synth { "Built-in sound" }, fifths { "Fifths clock" }, animate { "Animate" }, random { "Random chord" };
     Slider attack, release, a4;
     OwnedArray<AudioProcessorValueTreeState::ComboBoxAttachment> combos;
     OwnedArray<AudioProcessorValueTreeState::ButtonAttachment> buttons;
@@ -815,6 +862,11 @@ ChromaticChordCanvasEditor::ChromaticChordCanvasEditor (ChromaticChordCanvasProc
 {
     setLookAndFeel (&lnf);
     background = ImageCache::getFromMemory (BinaryData::background_jpg, BinaryData::background_jpgSize);
+    backgroundBase = ImageCache::getFromMemory (BinaryData::background_base_jpg, BinaryData::background_base_jpgSize);
+    headImage = ImageCache::getFromMemory (BinaryData::head_png, BinaryData::head_pngSize);
+    brushImage = ImageCache::getFromMemory (BinaryData::brush_png, BinaryData::brush_pngSize);
+    characterView = std::make_unique<CharacterView> (model, headImage, brushImage);
+    canvas.addAndMakeVisible (*characterView);
 
     // CATEGORY dropdown = chord quality, grouped by family
     {
@@ -917,6 +969,7 @@ ChromaticChordCanvasEditor::ChromaticChordCanvasEditor (ChromaticChordCanvasProc
     if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) W / (double) H);
 
     lastPressCount = proc.keyPressCount();
+    lastNodCount = lastPressCount;
     setSize (roundToInt ((float) W * startScale), roundToInt ((float) H * startScale));
     sizeReady = true;
     rebuildModel();
@@ -1023,7 +1076,8 @@ void ChromaticChordCanvasEditor::resized()
 void ChromaticChordCanvasEditor::paintCanvas (Graphics& g)
 {
     g.fillAll (Colours::black);
-    g.drawImage (background, canvas.getLocalBounds().toFloat(), RectanglePlacement::fillDestination);
+    g.setImageResamplingQuality (Graphics::highResamplingQuality);   // same quality as the character layers
+    g.drawImage (model.animate ? backgroundBase : background, canvas.getLocalBounds().toFloat(), RectanglePlacement::fillDestination);
 
     const auto label = [&] (const String& t, Rectangle<int> r) { cccui::shadowText (g, t, r.toFloat(), bold (15.0f), cccui::gold, Justification::centred); };
     label ("STRUM", art (288, 628, 94, 24));
@@ -1033,6 +1087,7 @@ void ChromaticChordCanvasEditor::paintCanvas (Graphics& g)
 
 void ChromaticChordCanvasEditor::layoutCanvas()
 {
+    characterView->setBounds (art (456, 0, 536, 680));
     qualityBox.setBounds (art (45, 270, 365, 45));
     settingsButton.setBounds (art (262, 230, 148, 32));
 
@@ -1090,6 +1145,8 @@ void ChromaticChordCanvasEditor::rebuildModel()
         anyHeld = anyHeld || proc.isKeyHeld (n);
     }
     model.live = anyHeld || model.meter > 0.01f;
+    model.held = anyHeld;
+    model.animate = ap.getRawParameterValue ("animate")->load() > 0.5f;
 
     const String common = String (cfg.quality) + "|" + String ((int) cfg.fullStack) + "|" + String ((int) cfg.extMask) + "|"
                         + String (model.spelling) + "|" + String (model.blendMode);
@@ -1174,13 +1231,62 @@ void ChromaticChordCanvasEditor::timerCallback()
     const double nowMs = Time::getMillisecondCounterHiRes();
     const double dt = lastTick > 0 ? jlimit (0.0, 0.1, (nowMs - lastTick) / 1000.0) : 1.0 / 30.0;
     lastTick = nowMs;
+    tick (dt);
+}
 
+namespace
+{
+/** A nod: dips quickly (first 20%), then eases back up. u runs 0..1. */
+float nodShape (double u)
+{
+    if (u <= 0.0 || u >= 1.0) return 0.0f;
+    if (u < 0.2) return (float) std::sin (u / 0.2 * MathConstants<double>::halfPi);
+    return (float) (0.5 * (1.0 + std::cos ((u - 0.2) / 0.8 * MathConstants<double>::pi)));
+}
+} // namespace
+
+void ChromaticChordCanvasEditor::updateAnimation (double dt)
+{
+    const float oldNod = model.nod, oldBrush = model.brush;
+    if (! model.animate)
+    {
+        model.nod = model.brush = 0.0f;
+        brushRaw = 0.0;
+        lastNodCount = proc.keyPressCount();
+    }
+    else
+    {
+        // Each chord you play: one nod, and the brush lifts.
+        const uint32_t presses = proc.keyPressCount();
+        if (presses != lastNodCount) { lastNodCount = presses; nodTime = 0.0; brushKick = 0.25; }
+        nodTime += dt;
+        brushKick -= dt;
+        float nod = nodShape (nodTime / 0.5);
+        // While FL plays, he also nods on every beat.
+        if (proc.hostPlaying.load()) nod = jmax (nod, nodShape (proc.hostPpq.load() - std::floor (proc.hostPpq.load())));
+        model.nod = nod;
+
+        // The brush stays up while you hold keys, and settles back down when you let go.
+        const bool up = model.held || brushKick > 0.0;
+        brushRaw = up ? jmin (1.0, brushRaw + dt / 0.12) : jmax (0.0, brushRaw - dt / 0.35);
+        const double eased = brushRaw * brushRaw * (3.0 - 2.0 * brushRaw);
+        const double wobble = model.held ? 0.07 * std::sin (MathConstants<double>::twoPi * 1.3 * model.clock) * eased : 0.0;
+        model.brush = (float) (eased + wobble);
+    }
+    if (model.animate != wasAnimating) { wasAnimating = model.animate; canvas.repaint(); }
+    if (std::abs (model.nod - oldNod) > 1.0e-4f || std::abs (model.brush - oldBrush) > 1.0e-4f)
+        characterView->repaint();   // only while he is moving
+}
+
+void ChromaticChordCanvasEditor::tick (double dt)
+{
     rebuildModel();
     updateHistory();
     envelope += ((model.live ? 1.0 : 0.4) - envelope) * jmin (1.0, dt * 8.0);
     model.level = (float) envelope;
     model.tSignal += dt / 200.0;
     model.clock += dt;
+    updateAnimation (dt);
 
     for (auto* c : { displayView.get(), currentView.get(), meterView.get(), rainbowView.get(), clockView.get(),
                      scopeView.get(), spectrumView.get(), historyView.get(), pianoView.get() })

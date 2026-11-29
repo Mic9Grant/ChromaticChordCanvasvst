@@ -45,7 +45,11 @@ juce_add_plugin(ChromaticChordCanvas
     VST3_CATEGORIES Instrument Synth
     AU_MAIN_TYPE kAudioUnitType_MusicDevice)
 
-juce_add_binary_data(ChromaticChordCanvasAssets SOURCES Assets/background.jpg)
+juce_add_binary_data(ChromaticChordCanvasAssets SOURCES
+    Assets/background.jpg
+    Assets/background_base.jpg
+    Assets/head.png
+    Assets/brush.png)
 
 target_sources(ChromaticChordCanvas PRIVATE
     Source/PluginProcessor.cpp
