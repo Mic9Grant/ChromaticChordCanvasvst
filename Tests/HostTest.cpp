@@ -304,6 +304,30 @@ static void scalingChecks()
     CHECK (ed2->getWidth() == 840 && ed2->getHeight() == 470);
     auto img = ed2->createComponentSnapshot (ed2->getLocalBounds(), true, 1.0f);
     CHECK (img.getWidth() == 840);
+
+    // At every size the window must look like the 100% window shrunk or enlarged: artwork and controls stay aligned.
+    auto* editor2 = dynamic_cast<ChromaticChordCanvasEditor*> (ed2.get());
+    editor2->setScale (1.0f);
+    const auto ref = ed2->createComponentSnapshot (ed2->getLocalBounds(), true, 1.0f).rescaled (280, 156, Graphics::highResamplingQuality);
+    for (float sc : { 0.5f, 0.75f, 1.25f, 1.5f, 2.0f })
+    {
+        editor2->setScale (sc);
+        const auto shot = ed2->createComponentSnapshot (ed2->getLocalBounds(), true, 1.0f)
+                              .rescaled (280, 156, Graphics::highResamplingQuality);
+        double diff = 0.0;
+        int n = 0;
+        for (int y = 1; y < ref.getHeight() - 1; ++y)
+            for (int x = 1; x < ref.getWidth() - 1; ++x)
+            {
+                const auto pa = ref.getPixelAt (x, y), pb = shot.getPixelAt (x, y);
+                diff += std::abs ((int) pa.getRed() - (int) pb.getRed()) + std::abs ((int) pa.getGreen() - (int) pb.getGreen())
+                      + std::abs ((int) pa.getBlue() - (int) pb.getBlue());
+                ++n;
+            }
+        diff /= (3.0 * n);
+        std::printf ("scale %.2f: mean difference from 100%% = %.2f / 255\n", sc, diff);
+        CHECK (diff < 12.0);
+    }
 }
 
 static void snapshot (const File& out)
@@ -330,6 +354,15 @@ static void snapshot (const File& out)
     FileOutputStream os (out);
     PNGImageFormat().writeImageToStream (img, os);
     std::printf ("snapshot %dx%d -> %s\n", img.getWidth(), img.getHeight(), out.getFullPathName().toRawUTF8());
+
+    // also a 75% window, to check scaling by eye
+    editor->setScale (0.75f);
+    editor->refreshNow();
+    auto small = ed->createComponentSnapshot (ed->getLocalBounds(), true, 1.0f);
+    const auto smallFile = out.getSiblingFile (out.getFileNameWithoutExtension() + "-75.png");
+    smallFile.deleteFile();
+    FileOutputStream os2 (smallFile);
+    PNGImageFormat().writeImageToStream (small, os2);
 }
 
 int main (int argc, char** argv)

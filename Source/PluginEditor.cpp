@@ -1023,7 +1023,7 @@ void ChromaticChordCanvasEditor::resized()
 void ChromaticChordCanvasEditor::paintCanvas (Graphics& g)
 {
     g.fillAll (Colours::black);
-    g.drawImage (background, getLocalBounds().toFloat(), RectanglePlacement::fillDestination);
+    g.drawImage (background, canvas.getLocalBounds().toFloat(), RectanglePlacement::fillDestination);
 
     const auto label = [&] (const String& t, Rectangle<int> r) { cccui::shadowText (g, t, r.toFloat(), bold (15.0f), cccui::gold, Justification::centred); };
     label ("STRUM", art (288, 628, 94, 24));
